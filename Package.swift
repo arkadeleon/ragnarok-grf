@@ -15,14 +15,17 @@ let package = Package(
             targets: ["RagnarokGRF"]
         ),
     ],
-    dependencies: [
-        .package(url: "https://github.com/mihai8804858/swift-gzip", branch: "main"),
-    ],
     targets: [
+        .target(
+            name: "CRagnarokGRF",
+            linkerSettings: [
+                .linkedLibrary("z"),
+            ]
+        ),
         .target(
             name: "RagnarokGRF",
             dependencies: [
-                .product(name: "SwiftGzip", package: "swift-gzip"),
+                "CRagnarokGRF",
             ]
         ),
         .testTarget(

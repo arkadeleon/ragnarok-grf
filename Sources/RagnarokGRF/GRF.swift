@@ -7,7 +7,6 @@
 
 import CoreFoundation
 import Foundation
-import SwiftGzip
 
 public enum GRFError: Error {
     case invalidURL(URL)
@@ -188,16 +187,15 @@ extension GRF {
                     throw GRFError.lzmaCompressionIsNotSupported
                 }
 
-                let decompressor = GzipDecompressor()
-                let data = try decompressor.unzip(data: Data(compressedData))
+                let data = try Zlib.inflate(compressedData, capacity: Int(tableSize)).data
 
                 var position = 0
                 for _ in 0..<header.fileCount {
                     guard let index = data[position...].firstIndex(of: 0) else {
-                        throw GRFError.dataCorrupted(data)
+                        throw GRFError.dataCorrupted(Data(data))
                     }
 
-                    let name = String(data: data[position..<index], encoding: .isoLatin1) ?? ""
+                    let name = String(bytes: data[position..<index], encoding: .isoLatin1) ?? ""
                     let path = GRFPathReference(string: name)
 
                     position = index + 1
@@ -292,9 +290,8 @@ extension GRF {
                 throw GRFError.lzmaCompressionIsNotSupported
             }
 
-            let decompressor = GzipDecompressor()
-            let data = try decompressor.unzip(data: Data(bytes))
-            return data
+            let data = try Zlib.inflate(bytes, capacity: Int(size)).data
+            return Data(data)
         }
     }
 }
