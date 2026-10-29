@@ -7,7 +7,9 @@ GRF is the proprietary archive format used by Gravity's Ragnarok Online client t
 ## Requirements
 
 - Swift 6.0+
-- macOS 12+ / iOS 15+
+- macOS 12+ / iOS 15+ / Linux
+
+On Linux, install the zlib development headers first (e.g. `apt-get install zlib1g-dev`).
 
 ## Installation
 

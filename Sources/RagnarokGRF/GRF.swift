@@ -56,23 +56,37 @@ extension GRF {
             magic = try stream.read(count: 16)
             key = try stream.read(count: 14)
 
-            if magic == masterOfMagic {
-                let fileTableOffset = try stream.read(UInt32.self)
-                self.fileTableOffset = UInt64(fileTableOffset)
-
-                let seed = try stream.read(UInt32.self)
-                let fileCount = try stream.read(UInt32.self)
-                self.fileCount = fileCount - seed - 7
-            } else if magic.dropLast(2) == eventHorizon {
-                let fileTableOffset = try stream.read(UInt64.self)
-                self.fileTableOffset = fileTableOffset + 4
-
-                fileCount = try stream.read(UInt32.self)
-            } else {
+            guard magic == masterOfMagic || magic.dropLast(2) == eventHorizon else {
                 throw GRFError.invalidHeader(magic)
             }
 
-            version = try stream.read(UInt32.self)
+            let data = try stream.read(count: 16)
+
+            version = data.withUnsafeBytes {
+                $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self)
+            }
+
+            if version == 0x300 && data[5..<8].allSatisfy({ $0 == 0 }) {
+                fileTableOffset = data.withUnsafeBytes {
+                    $0.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+                }
+
+                fileCount = data.withUnsafeBytes {
+                    $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+                }
+            } else {
+                fileTableOffset = data.withUnsafeBytes {
+                    UInt64($0.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
+                }
+
+                let seed = data.withUnsafeBytes {
+                    $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)
+                }
+                let fileCount = data.withUnsafeBytes {
+                    $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+                }
+                self.fileCount = fileCount - seed - 7
+            }
         }
     }
 }
@@ -159,6 +173,10 @@ extension GRF {
                     entries.append(entry)
                 }
             case 0x200, 0x300:
+                if header.version == 0x300 {
+                    _ = try stream.read(UInt32.self)
+                }
+
                 tableSizeCompressed = try stream.read(UInt32.self)
                 tableSize = try stream.read(UInt32.self)
 
