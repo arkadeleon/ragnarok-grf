@@ -81,7 +81,7 @@ do {
 | 0x102   | GRF 1.02 — DES-encrypted entries |
 | 0x103   | GRF 1.03 — DES-encrypted entries |
 | 0x200   | GRF 2.00 — gzip-compressed table, 32-bit offsets |
-| 0x300   | GRF 3.00 — gzip-compressed table, 64-bit offsets |
+| 0x300   | GRF 3.00 — gzip-compressed table, 64-bit offsets, Gravity protected entries |
 
 LZMA-compressed archives (magic byte `0x00` in the compressed stream) are not supported.
 
@@ -97,6 +97,8 @@ public enum GRFError: Error {
     case invalidEntryPath(String)
     case dataCorrupted(Data)
     case lzmaCompressionIsNotSupported
+    case invalidProtectedData(String)
+    case missingProtectedKey(UInt32)
 }
 ```
 

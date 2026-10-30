@@ -15,6 +15,8 @@ public enum GRFError: Error {
     case invalidEntryPath(String)
     case dataCorrupted(Data)
     case lzmaCompressionIsNotSupported
+    case invalidProtectedData(String)
+    case missingProtectedKey(UInt32)
 }
 
 struct GRF {
@@ -61,29 +63,17 @@ extension GRF {
 
             let data = try stream.read(count: 16)
 
-            version = data.withUnsafeBytes {
-                $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self)
-            }
+            version = data.littleEndianUInt32(at: 12)
 
             if version == 0x300 && data[5..<8].allSatisfy({ $0 == 0 }) {
-                fileTableOffset = data.withUnsafeBytes {
-                    $0.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
-                }
+                fileTableOffset = data.littleEndianUInt64(at: 0)
 
-                fileCount = data.withUnsafeBytes {
-                    $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
-                }
+                fileCount = data.littleEndianUInt32(at: 8)
             } else {
-                fileTableOffset = data.withUnsafeBytes {
-                    UInt64($0.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
-                }
+                fileTableOffset = UInt64(data.littleEndianUInt32(at: 0))
 
-                let seed = data.withUnsafeBytes {
-                    $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)
-                }
-                let fileCount = data.withUnsafeBytes {
-                    $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
-                }
+                let seed = data.littleEndianUInt32(at: 4)
+                let fileCount = data.littleEndianUInt32(at: 8)
                 self.fileCount = fileCount - seed - 7
             }
         }
@@ -98,6 +88,8 @@ extension GRF {
         var tableSize: UInt32
 
         var entries: [GRF.Entry]
+
+        var protectedKeys: [UInt32 : [UInt8]] = [:]
 
         init(from stream: GRFStream, header: GRF.Header) throws {
             switch header.version {
@@ -115,9 +107,7 @@ extension GRF {
                 for _ in 0..<header.fileCount {
                     let nameLength = data[position] - 6
 
-                    let position2 = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let position2 = data.littleEndianUInt32(at: position)
                     position += 4
 
                     let encodedName = [UInt8](data[(position + 2)..<(position + 2 + Int(nameLength))])
@@ -128,19 +118,13 @@ extension GRF {
 
                     position += Int(position2)
 
-                    let compressedSizeBase = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let compressedSizeBase = data.littleEndianUInt32(at: position)
                     position += 4
 
-                    let compressedSizeAligned = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let compressedSizeAligned = data.littleEndianUInt32(at: position)
                     position += 4
 
-                    let decompressedSize = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let decompressedSize = data.littleEndianUInt32(at: position)
                     position += 4
 
                     var types = GRF.EntryTypes(rawValue: data[position])
@@ -152,9 +136,7 @@ extension GRF {
                     }
                     position += 1
 
-                    let dataOffset = data.withUnsafeBytes {
-                        UInt64($0.loadUnaligned(fromByteOffset: position, as: UInt32.self))
-                    }
+                    let dataOffset = UInt64(data.littleEndianUInt32(at: position))
                     position += 4
 
                     if !types.contains(.file) {
@@ -172,8 +154,9 @@ extension GRF {
                     entries.append(entry)
                 }
             case 0x200, 0x300:
+                var keyBlockSize: UInt32 = 0
                 if header.version == 0x300 {
-                    _ = try stream.read(UInt32.self)
+                    keyBlockSize = try stream.read(UInt32.self)
                 }
 
                 tableSizeCompressed = try stream.read(UInt32.self)
@@ -187,6 +170,12 @@ extension GRF {
                     throw GRFError.lzmaCompressionIsNotSupported
                 }
 
+                // The key block follows the compressed table. An invalid one does not prevent reading the archive.
+                if keyBlockSize > 0 && keyBlockSize <= 20 + 65535 * 64 && Int(keyBlockSize) <= stream.bytesRemaining {
+                    let keyBlock = try stream.read(count: Int(keyBlockSize))
+                    protectedKeys = (try? GRF.ProtectedDecoder.decodeArchiveKeys(keyBlock)) ?? [:]
+                }
+
                 let data = try Zlib.inflate(compressedData, capacity: Int(tableSize)).data
 
                 var position = 0
@@ -195,24 +184,19 @@ extension GRF {
                         throw GRFError.dataCorrupted(Data(data))
                     }
 
-                    let name = String(bytes: data[position..<index], encoding: .isoLatin1) ?? ""
+                    let nameBytes = data[position..<index]
+                    let name = String(bytes: nameBytes, encoding: .isoLatin1) ?? ""
                     let path = GRFPathReference(string: name)
 
                     position = index + 1
 
-                    let sizeCompressed = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let sizeCompressed = data.littleEndianUInt32(at: position)
                     position += 4
 
-                    let sizeCompressedAligned = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let sizeCompressedAligned = data.littleEndianUInt32(at: position)
                     position += 4
 
-                    let size = data.withUnsafeBytes {
-                        $0.loadUnaligned(fromByteOffset: position, as: UInt32.self)
-                    }
+                    let size = data.littleEndianUInt32(at: position)
                     position += 4
 
                     let types = GRF.EntryTypes(rawValue: data[position])
@@ -220,18 +204,14 @@ extension GRF {
 
                     let offset: UInt64
                     if header.version == 0x200 {
-                        offset = data.withUnsafeBytes {
-                            UInt64($0.loadUnaligned(fromByteOffset: position, as: UInt32.self))
-                        }
+                        offset = UInt64(data.littleEndianUInt32(at: position))
                         position += 4
                     } else {
-                        offset = data.withUnsafeBytes {
-                            $0.loadUnaligned(fromByteOffset: position, as: UInt64.self)
-                        }
+                        offset = data.littleEndianUInt64(at: position)
                         position += 8
                     }
 
-                    if !types.contains(.file) {
+                    if !types.contains(.file) && !types.contains(.gravityEncrypted) {
                         continue
                     }
 
@@ -241,7 +221,8 @@ extension GRF {
                         sizeCompressedAligned: sizeCompressedAligned,
                         size: size,
                         types: types,
-                        offset: offset
+                        offset: offset,
+                        rawName: types.contains(.gravityEncrypted) ? Array(nameBytes) : nil
                     )
                     entries.append(entry)
                 }
@@ -254,9 +235,10 @@ extension GRF {
 
 extension GRF {
     struct EntryTypes: OptionSet {
-        static let file          = GRF.EntryTypes(rawValue: 0x01) // entry is a file
-        static let encryptMixed  = GRF.EntryTypes(rawValue: 0x02) // encryption mode 0 (header DES + periodic DES/shuffle)
-        static let encryptHeader = GRF.EntryTypes(rawValue: 0x04) // encryption mode 1 (header DES only)
+        static let file             = GRF.EntryTypes(rawValue: 0x01) // entry is a file
+        static let encryptMixed     = GRF.EntryTypes(rawValue: 0x02) // encryption mode 0 (header DES + periodic DES/shuffle)
+        static let encryptHeader    = GRF.EntryTypes(rawValue: 0x04) // encryption mode 1 (header DES only)
+        static let gravityEncrypted = GRF.EntryTypes(rawValue: 0x80) // Gravity protected content (version 0x300)
 
         let rawValue: UInt8
 
@@ -273,7 +255,15 @@ extension GRF {
         var types: GRF.EntryTypes
         var offset: UInt64
 
-        func data(from stream: GRFStream) throws -> Data {
+        // Original filename bytes of a protected entry, used to derive its decryption hash.
+        var rawName: [UInt8]? = nil
+
+        func data(from stream: GRFStream, protectedKeys: [UInt32 : [UInt8]] = [:]) throws -> Data {
+            if types.contains(.gravityEncrypted) {
+                let data = try protectedData(from: stream, protectedKeys: protectedKeys)
+                return Data(data)
+            }
+
             stream.seek(GRF.Header.size + Int(offset), origin: .begin)
 
             var bytes = try stream.read(count: Int(sizeCompressedAligned))
@@ -292,6 +282,25 @@ extension GRF {
 
             let data = try Zlib.inflate(bytes, capacity: Int(size)).data
             return Data(data)
+        }
+
+        private func protectedData(from stream: GRFStream, protectedKeys: [UInt32 : [UInt8]]) throws -> [UInt8] {
+            guard types == .gravityEncrypted,
+                  let rawName,
+                  sizeCompressed >= GRF.ProtectedDecoder.headerSize,
+                  sizeCompressedAligned >= sizeCompressed,
+                  sizeCompressedAligned <= GRF.ProtectedDecoder.maxPackedSize,
+                  size <= GRF.ProtectedDecoder.maxOutputSize,
+                  stream.length - GRF.Header.size >= Int(sizeCompressedAligned),
+                  offset <= UInt64(stream.length - GRF.Header.size - Int(sizeCompressedAligned)) else {
+                throw GRFError.invalidProtectedData("Invalid protected GRF entry metadata: \(path.string)")
+            }
+
+            stream.seek(GRF.Header.size + Int(offset), origin: .begin)
+
+            let payload = try stream.read(count: Int(sizeCompressed))
+            let data = try GRF.ProtectedDecoder.decode(payload, rawName: rawName, expectedSize: Int(size), archiveKeys: protectedKeys)
+            return data
         }
     }
 }

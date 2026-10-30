@@ -18,6 +18,11 @@ let package = Package(
     targets: [
         .target(
             name: "CRagnarokGRF",
+            exclude: [
+                "lz4/LICENSE",
+                "lz4/lz4.c",
+                "xxhash/LICENSE",
+            ],
             linkerSettings: [
                 .linkedLibrary("z"),
             ]
@@ -33,6 +38,7 @@ let package = Package(
             dependencies: ["RagnarokGRF"],
             resources: [
                 .copy("Resources/data"),
+                .copy("Resources/protected-grf.bin"),
                 .copy("Resources/test102.grf"),
                 .copy("Resources/test103.grf"),
                 .copy("Resources/test200.grf"),
