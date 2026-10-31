@@ -101,7 +101,6 @@ extension GRF {
                 entries.reserveCapacity(Int(header.fileCount))
 
                 let data = try stream.read(count: stream.bytesRemaining)
-                let des = DES()
 
                 var position = 0
                 for _ in 0..<header.fileCount {
@@ -111,7 +110,7 @@ extension GRF {
                     position += 4
 
                     let encodedName = [UInt8](data[(position + 2)..<(position + 2 + Int(nameLength))])
-                    var decodedName = des.decodeFileName(fileName: encodedName)
+                    var decodedName = DES.decodeFileName(fileName: encodedName)
                     decodedName = decodedName.prefix(while: { $0 != 0 })
                     let name = String(data: Data(decodedName), encoding: .isoLatin1) ?? ""
                     let path = GRFPathReference(string: name)
@@ -269,11 +268,9 @@ extension GRF {
             var bytes = try stream.read(count: Int(sizeCompressedAligned))
 
             if types.contains(.encryptMixed) {
-                let des = DES()
-                des.decodeFull(buf: &bytes, len: Int(sizeCompressedAligned), entrylen: Int(sizeCompressed))
+                DES.decodeFull(buf: &bytes, len: Int(sizeCompressedAligned), entrylen: Int(sizeCompressed))
             } else if types.contains(.encryptHeader) {
-                let des = DES()
-                des.decodeHeader(buf: &bytes, len: Int(sizeCompressedAligned))
+                DES.decodeHeader(buf: &bytes, len: Int(sizeCompressedAligned))
             }
 
             if bytes.first == 0 {
