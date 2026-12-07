@@ -30,7 +30,7 @@ func grf(path: String) async throws {
     #expect(grf.table.entries[5].path.string == "data\\loading00.jpg")
     #expect(grf.table.entries[6].path.string == "data\\monstertalktable.xml")
     #expect(grf.table.entries[7].path.string == "data\\resnametable.txt")
-    #expect(grf.table.entries[8].path.string == "data\\t2_¹è°æ1-1.bmp")
+    #expect(grf.table.entries[8].path.string == "data\\t2_배경1-1.bmp")
 
     let dataURL = resourceURL.appendingPathComponent("data")
     let files = [
@@ -42,7 +42,7 @@ func grf(path: String) async throws {
         dataURL.appendingPathComponent("loading00.jpg"),
         dataURL.appendingPathComponent("monstertalktable.xml"),
         dataURL.appendingPathComponent("resnametable.txt"),
-        dataURL.appendingPathComponent("t2_¹è°æ1-1.bmp"),
+        dataURL.appendingPathComponent("t2_배경1-1.bmp"),
     ]
 
     let stream = GRFStream(forReadingFrom: grfURL)!
