@@ -2,7 +2,7 @@
 
 A Swift package for reading GRF archive files used in Ragnarok Online.
 
-GRF is the proprietary archive format used by Gravity's Ragnarok Online client to store game assets — textures, sounds, maps, scripts, and more. This library parses GRF archives, handles DES decryption for older formats, and decompresses entries on demand.
+GRF is the proprietary archive format used by Gravity's Ragnarok Online client to store game assets — textures, sounds, maps, scripts, and more. This library parses GRF archives (`0x100`–`0x103`, `0x200`–`0x201`, `0x300`), handles legacy DES and modern Gravity encrypted entries, and decompresses entries on demand with thread-safe concurrent reads.
 
 ## Requirements
 
@@ -36,22 +36,25 @@ Then add `RagnarokGRF` as a dependency of your target:
 
 ### Open an archive
 
-`GRFArchive` is a Swift `actor`, so all access is automatically safe for concurrent use.
+`GRFArchive` is an immutable, `Sendable` class backed by `mmap` (with automatic `pread` fallback) or in-memory `Data`. All queries and reads are synchronous and safe to call concurrently from multiple threads or a `TaskGroup`.
 
 ```swift
 import RagnarokGRF
 
 let url = URL(fileURLWithPath: "/path/to/data.grf")
-let archive = GRFArchive(url: url)
+let archive = try GRFArchive(url: url)
+
+// Or open from in-memory Data:
+// let archive = try GRFArchive(data: rawData)
 ```
 
 ### Browse directories
 
 ```swift
-// List the top-level "data" directory
+// List the top-level "data" directory (O(1) directory index lookup)
 let root = GRFPath(components: ["data"])
 
-let children = await archive.childrenOfDirectoryNode(at: root)
+let children = archive.childrenOfDirectoryNode(at: root)
 for node in children {
     if node.isDirectory {
         print("[DIR]  \(node.path.lastComponent)")
@@ -64,10 +67,10 @@ for node in children {
 ### Read a file
 
 ```swift
-let path = GRFPath(components: ["data", "texture", "À¯ÀúÀÎÅÍÆäÀÌ½º", "bgi_temp.bmp"])
+let path = GRFPath(string: "data/texture/유저인터페이스/bgi_temp.bmp")
 
 do {
-    let data = try await archive.contentsOfEntryNode(at: path)
+    let data = try archive.contentsOfEntryNode(at: path)
     // use data ...
 } catch {
     print("Failed to read entry: \(error)")
@@ -78,10 +81,11 @@ do {
 
 | Version | Description |
 |---------|-------------|
-| 0x102   | GRF 1.02 — DES-encrypted entries |
-| 0x103   | GRF 1.03 — DES-encrypted entries |
-| 0x200   | GRF 2.00 — gzip-compressed table, 32-bit offsets |
-| 0x300   | GRF 3.00 — gzip-compressed table, 64-bit offsets, Gravity protected entries |
+| 0x100   | GRF 1.00 — nibble-swapped filenames, DES-encrypted entries |
+| 0x101–0x103 | GRF 1.01–1.03 — DES-encrypted filenames and entries |
+| 0x200   | GRF 2.00 — zlib-compressed table, 32-bit offsets |
+| 0x201   | GRF 2.01 — zlib-compressed table, 32-bit offsets, key block support |
+| 0x300   | GRF 3.00 — `"Event Horizon\0"` signature, 64-bit offsets, encrypted entries & key blocks |
 
 LZMA-compressed archives (magic byte `0x00` in the compressed stream) are not supported.
 
@@ -90,15 +94,16 @@ LZMA-compressed archives (magic byte `0x00` in the compressed stream) are not su
 All errors are typed as `GRFError`:
 
 ```swift
-public enum GRFError: Error {
+public enum GRFError: Error, Sendable {
     case invalidURL(URL)
     case invalidHeader([UInt8])
     case invalidVersion(UInt32)
     case invalidEntryPath(String)
     case dataCorrupted(Data)
-    case lzmaCompressionIsNotSupported
-    case invalidProtectedData(String)
-    case missingProtectedKey(UInt32)
+    case unsupportedCompression(UInt8)
+    case unsupportedCipher(UInt16)
+    case invalidEncryptedEntry(String)
+    case missingEncryptionKey(UInt16)
 }
 ```
 

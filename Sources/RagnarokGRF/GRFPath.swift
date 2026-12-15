@@ -5,86 +5,107 @@
 //  Created by Leon Li on 2025/2/28.
 //
 
-public struct GRFPath: Sendable {
+public struct GRFPath: Hashable, Sendable {
 
-    /// A string representation of the path.
+    /// Normalized path string separated by "\".
     public let string: String
 
-    /// The components.
+    /// The parent directory path, or an empty path if this path is at the root.
+    public var parent: GRFPath {
+        if let index = string.lastIndex(of: "\\") {
+            return GRFPath(normalized: String(string[..<index]))
+        } else {
+            return GRFPath(normalized: "")
+        }
+    }
+
+    /// The path components.
     public var components: [String] {
         string.split(separator: "\\").map(String.init)
     }
 
     /// The last path component (including any extension).
     public var lastComponent: String {
-        string.split(separator: "\\").last.map(String.init) ?? ""
+        if let index = string.lastIndex(of: "\\") {
+            return String(string[string.index(after: index)...])
+        } else {
+            return string
+        }
     }
 
-    /// The last path component (without any extension).
+    /// The last path component without its extension.
     public var stem: String {
-        lastComponent.split(separator: ".").dropLast().joined(separator: ".")
+        let last = lastComponent
+        if let dotIndex = last.lastIndex(of: ".") {
+            return String(last[..<dotIndex])
+        } else {
+            return last
+        }
     }
 
-    /// The filename extension (without any leading dot).
+    /// The filename extension without the leading dot.
     public var `extension`: String {
-        lastComponent.split(separator: ".").last.map(String.init) ?? ""
+        let last = lastComponent
+        if let dotIndex = last.lastIndex(of: ".") {
+            return String(last[last.index(after: dotIndex)...])
+        } else {
+            return ""
+        }
     }
 
-    init(path: GRFPathReference) {
-        self.string = path.string
+    /// Normalizes path separators (converting "/" to "\" and trimming leading/trailing separators).
+    public init(string: String) {
+        guard !string.isEmpty else {
+            self.string = ""
+            return
+        }
+
+        let utf8 = string.utf8
+        let needsSlashReplace = utf8.contains(UInt8(ascii: "/"))
+        let hasLeadingOrTrailingSeparator =
+            utf8.first == UInt8(ascii: "\\") || utf8.first == UInt8(ascii: "/") ||
+            utf8.last == UInt8(ascii: "\\") || utf8.last == UInt8(ascii: "/")
+
+        if !needsSlashReplace && !hasLeadingOrTrailingSeparator {
+            self.string = string
+            return
+        }
+
+        var normalized = needsSlashReplace ? String(string.map { $0 == "/" ? "\\" : $0 }) : string
+        while normalized.first == "\\" {
+            normalized.removeFirst()
+        }
+        while normalized.last == "\\" {
+            normalized.removeLast()
+        }
+        self.string = normalized
     }
 
     public init(components: [String]) {
-        self.string = components.joined(separator: "\\")
+        self.init(string: components.joined(separator: "\\"))
     }
 
-    /// The result of replacing with the new extension.
+    init(normalized: String) {
+        self.string = normalized
+    }
+
+    /// Returns a path with its filename extension replaced.
     public func replacingExtension(_ newExtension: String) -> GRFPath {
-        let newLastComponent = stem + "." + newExtension
+        guard !string.isEmpty else {
+            return self
+        }
+        let newLastComponent = newExtension.isEmpty ? stem : "\(stem).\(newExtension)"
         return replacingLastComponent(newLastComponent)
     }
 
-    /// The result of replacing with the new last component.
+    /// Returns a path with its last component replaced.
     public func replacingLastComponent(_ newLastComponent: String) -> GRFPath {
         var newComponents = components
+        if newComponents.isEmpty {
+            return GRFPath(string: newLastComponent)
+        }
         newComponents.removeLast()
         newComponents.append(newLastComponent)
         return GRFPath(components: newComponents)
-    }
-}
-
-class GRFPathReference: Equatable, Hashable {
-    static func == (lhs: GRFPathReference, rhs: GRFPathReference) -> Bool {
-        lhs.string == rhs.string
-    }
-
-    let string: String
-
-    var `extension`: Substring {
-        string.split(separator: "\\").last?.split(separator: ".").last ?? ""
-    }
-
-    lazy var parent: GRFPathReference = {
-        let parent: GRFPathReference
-        let startIndex = string.startIndex
-        if let endIndex = string.lastIndex(of: "\\") {
-            let substring = string[startIndex..<endIndex]
-            parent = GRFPathReference(string: String(substring))
-        } else {
-            parent = GRFPathReference(string: "")
-        }
-        return parent
-    }()
-
-    init(string: String) {
-        self.string = string
-    }
-
-    init(path: GRFPath) {
-        self.string = path.string
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(string)
     }
 }

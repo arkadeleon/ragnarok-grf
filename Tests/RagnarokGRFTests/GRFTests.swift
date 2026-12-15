@@ -11,48 +11,37 @@ import Testing
 
 // Test data source: https://github.com/arminherling/GRF
 @Test(arguments: [
-    "test102.grf",
-    "test103.grf",
-    "test200.grf",
-    "test300.grf",
+    ("test102.grf", UInt32(0x102)),
+    ("test103.grf", UInt32(0x103)),
+    ("test200.grf", UInt32(0x200)),
+    ("test300.grf", UInt32(0x300)),
 ])
-func grf(path: String) async throws {
+func grfFixtureExtraction(path: String, expectedVersion: UInt32) throws {
     let resourceURL = Bundle.module.resourceURL!
     let grfURL = resourceURL.appendingPathComponent(path)
-    let grf = try GRF(url: grfURL)
+    let archive = try GRFArchive(url: grfURL)
 
-    #expect(grf.table.entries.count == 9)
-    #expect(grf.table.entries[0].path.string == "data\\0_Tex1.bmp")
-    #expect(grf.table.entries[1].path.string == "data\\11001.txt")
-    #expect(grf.table.entries[2].path.string == "data\\balls.wav")
-    #expect(grf.table.entries[3].path.string == "data\\idnum2itemdesctable.txt")
-    #expect(grf.table.entries[4].path.string == "data\\idnum2itemdisplaynametable.txt")
-    #expect(grf.table.entries[5].path.string == "data\\loading00.jpg")
-    #expect(grf.table.entries[6].path.string == "data\\monstertalktable.xml")
-    #expect(grf.table.entries[7].path.string == "data\\resnametable.txt")
-    #expect(grf.table.entries[8].path.string == "data\\t2_배경1-1.bmp")
+    #expect(archive.version == expectedVersion)
+    #expect(archive.entryCount == 9)
 
-    let dataURL = resourceURL.appendingPathComponent("data")
-    let files = [
-        dataURL.appendingPathComponent("0_Tex1.bmp"),
-        dataURL.appendingPathComponent("11001.txt"),
-        dataURL.appendingPathComponent("balls.wav"),
-        dataURL.appendingPathComponent("idnum2itemdesctable.txt"),
-        dataURL.appendingPathComponent("idnum2itemdisplaynametable.txt"),
-        dataURL.appendingPathComponent("loading00.jpg"),
-        dataURL.appendingPathComponent("monstertalktable.xml"),
-        dataURL.appendingPathComponent("resnametable.txt"),
-        dataURL.appendingPathComponent("t2_배경1-1.bmp"),
+    let expectedNames = [
+        "0_Tex1.bmp",
+        "11001.txt",
+        "balls.wav",
+        "idnum2itemdesctable.txt",
+        "idnum2itemdisplaynametable.txt",
+        "loading00.jpg",
+        "monstertalktable.xml",
+        "resnametable.txt",
+        "t2_배경1-1.bmp",
     ]
 
-    let stream = GRFStream(forReadingFrom: grfURL)!
-    defer {
-        stream.close()
-    }
-
-    for (i, entry) in grf.table.entries.enumerated() {
-        let entryData = try entry.data(from: stream)
-        let fileData = try Data(contentsOf: files[i])
+    let dataURL = resourceURL.appendingPathComponent("data")
+    for name in expectedNames {
+        let entryPath = GRFPath(components: ["data", name])
+        let entryData = try archive.contentsOfEntryNode(at: entryPath)
+        let fileData = try Data(contentsOf: dataURL.appendingPathComponent(name))
         #expect(entryData == fileData)
+        #expect(archive.sizeOfEntryNode(at: entryPath) == fileData.count)
     }
 }

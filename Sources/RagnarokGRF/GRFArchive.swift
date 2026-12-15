@@ -7,116 +7,247 @@
 
 import Foundation
 
-public actor GRFArchive {
-    nonisolated public let url: URL
+public final class GRFArchive: Sendable {
+    private struct DirectoryBucket: Sendable {
+        let path: GRFPath
+        let subdirectories: [GRFPath]
+        let entryIndices: [Int]
+    }
 
-    private lazy var grf: GRF? = {
-        let grf = try? GRF(url: url)
-        return grf
-    }()
+    public let url: URL?
+    public let version: UInt32
 
-    private lazy var entriesByPath: [String : GRF.Entry] = {
-        guard let grf else {
-            return [:]
+    public var entryCount: Int {
+        entries.count
+    }
+
+    private let dataSource: any GRFDataSource
+    private let entries: [GRFEntry]
+    private let keys: [UInt16 : [UInt8]]
+    private let entriesByPath: [String : Int]
+    private let directoryIndex: [String : DirectoryBucket]
+
+    public convenience init(url: URL) throws {
+        let source = try MappedFileDataSource(url: url)
+        try self.init(url: url, dataSource: source)
+    }
+
+    public convenience init(data: Data) throws {
+        let source = MemoryDataSource(data: data)
+        try self.init(url: nil, dataSource: source)
+    }
+
+    private init(url: URL?, dataSource: any GRFDataSource) throws {
+        let header = try GRFHeader(from: dataSource)
+        let table = try GRFTable(from: dataSource, header: header)
+
+        var entriesByPath: [String : Int] = [:]
+        entriesByPath.reserveCapacity(table.entries.count)
+
+        var builders: [String : DirectoryBuilder] = [:]
+        builders.reserveCapacity(1024)
+
+        var lastParentKey: String?
+        var lastBuilder: DirectoryBuilder?
+
+        for (index, entry) in table.entries.enumerated() {
+            let entryKey = entry.path.string.uppercaseGRFKey
+            if let existing = entriesByPath.updateValue(index, forKey: entryKey) {
+                entriesByPath[entryKey] = existing
+                continue
+            }
+
+            let parentSlice: Substring
+            if let slashIndex = entryKey.lastIndex(of: "\\") {
+                parentSlice = entryKey[..<slashIndex]
+            } else {
+                parentSlice = entryKey[entryKey.startIndex..<entryKey.startIndex]
+            }
+
+            if let cachedKey = lastParentKey, let cachedBuilder = lastBuilder, parentSlice == cachedKey[...] {
+                cachedBuilder.entryIndices.append(index)
+                continue
+            }
+
+            let parentKey = String(parentSlice)
+            if let existing = builders[parentKey] {
+                existing.entryIndices.append(index)
+                lastParentKey = parentKey
+                lastBuilder = existing
+            } else {
+                let parentPath = entry.path.parent
+                let builder = DirectoryBuilder(path: parentPath)
+                builder.entryIndices.append(index)
+                builders[parentKey] = builder
+                builders.registerAncestors(of: parentPath, key: parentKey)
+                lastParentKey = parentKey
+                lastBuilder = builder
+            }
         }
 
-        let entries = Dictionary(
-            grf.table.entries.map({ ($0.path.string.uppercased(), $0) }),
-            uniquingKeysWith: { (first, _) in first }
-        )
+        var directoryIndex: [String : DirectoryBucket] = [:]
+        directoryIndex.reserveCapacity(builders.count)
 
-        return entries
-    }()
+        for (key, builder) in builders {
+            if !builder.subdirectories.isSorted(by: { $0.string.utf8.lexicographicallyPrecedes($1.string.utf8) }) {
+                builder.subdirectories.sort { $0.string.utf8.lexicographicallyPrecedes($1.string.utf8) }
+            }
+            if !builder.entryIndices.isSorted(by: {
+                table.entries[$0].path.string.utf8.lexicographicallyPrecedes(table.entries[$1].path.string.utf8)
+            }) {
+                builder.entryIndices.sort {
+                    table.entries[$0].path.string.utf8.lexicographicallyPrecedes(table.entries[$1].path.string.utf8)
+                }
+            }
 
-    private lazy var directories: Set<GRFPathReference> = {
-        guard let grf else {
-            return []
+            directoryIndex[key] = DirectoryBucket(
+                path: builder.path,
+                subdirectories: builder.subdirectories,
+                entryIndices: builder.entryIndices
+            )
         }
 
-        var directories = Set(grf.table.entries.map({ $0.path.parent }))
-        for directory in directories {
-            var parent = directory
-            repeat {
-                parent = parent.parent
-                directories.insert(parent)
-            } while !parent.string.isEmpty
-        }
-
-        return directories
-    }()
-
-    public init(url: URL) {
         self.url = url
+        self.version = header.version
+        self.dataSource = dataSource
+        self.entries = table.entries
+        self.keys = table.keys
+        self.entriesByPath = entriesByPath
+        self.directoryIndex = directoryIndex
     }
 
     public func directoryNode(at path: GRFPath) -> GRFNode? {
-        let path = GRFPathReference(path: path)
-
-        if directories.contains(path) {
-            return GRFNode(path: path, isDirectory: true)
-        } else {
+        guard let bucket = directoryIndex[path.string.uppercaseGRFKey] else {
             return nil
         }
+        return GRFNode(path: bucket.path, isDirectory: true)
     }
 
     public func childCountOfDirectoryNode(at path: GRFPath) -> Int {
-        guard let grf else {
+        guard let bucket = directoryIndex[path.string.uppercaseGRFKey] else {
             return 0
         }
-
-        let path = GRFPathReference(path: path)
-
-        let subdirectoryNodeCount = directories
-            .count(where: { $0.parent == path })
-
-        let entryNodeCount = grf.table.entries
-            .count(where: { $0.path.parent == path })
-
-        return subdirectoryNodeCount + entryNodeCount
+        return bucket.subdirectories.count + bucket.entryIndices.count
     }
 
     public func childrenOfDirectoryNode(at path: GRFPath) -> [GRFNode] {
-        guard let grf else {
+        guard let bucket = directoryIndex[path.string.uppercaseGRFKey] else {
             return []
         }
 
-        let path = GRFPathReference(path: path)
+        var nodes: [GRFNode] = []
+        nodes.reserveCapacity(bucket.subdirectories.count + bucket.entryIndices.count)
 
-        let subdirectoryNodes = directories
-            .filter({ $0.parent == path })
-            .map({ GRFNode(path: $0, isDirectory: true) })
-            .sorted(using: KeyPathComparator(\.path.string))
+        for subdirectory in bucket.subdirectories {
+            nodes.append(GRFNode(path: subdirectory, isDirectory: true))
+        }
+        for index in bucket.entryIndices {
+            nodes.append(GRFNode(path: entries[index].path, isDirectory: false))
+        }
 
-        let entryNodes = grf.table.entries
-            .filter({ $0.path.parent == path })
-            .map({ GRFNode(path: $0.path, isDirectory: false) })
-            .sorted(using: KeyPathComparator(\.path.string))
-
-        return subdirectoryNodes + entryNodes
+        return nodes
     }
 
     public func entryNode(at path: GRFPath) -> GRFNode? {
-        entriesByPath[path.string.uppercased()].flatMap({ GRFNode(path: $0.path, isDirectory: false) })
+        guard let index = entriesByPath[path.string.uppercaseGRFKey] else {
+            return nil
+        }
+        return GRFNode(path: entries[index].path, isDirectory: false)
     }
 
     public func sizeOfEntryNode(at path: GRFPath) -> Int? {
-        entriesByPath[path.string.uppercased()].flatMap({ Int($0.size) })
+        guard let index = entriesByPath[path.string.uppercaseGRFKey] else {
+            return nil
+        }
+        return Int(entries[index].originalSize)
     }
 
     public func contentsOfEntryNode(at path: GRFPath) throws -> Data {
-        guard let entry = entriesByPath[path.string.uppercased()] else {
+        guard let index = entriesByPath[path.string.uppercaseGRFKey] else {
             throw GRFError.invalidEntryPath(path.string)
         }
+        return try entries[index].readData(from: dataSource, keys: keys)
+    }
+}
 
-        guard let stream = GRFStream(forReadingFrom: url) else {
-            throw GRFError.invalidURL(url)
+private final class DirectoryBuilder {
+    let path: GRFPath
+    var subdirectories: [GRFPath] = []
+    var subdirectoryKeys: Set<String> = []
+    var entryIndices: [Int] = []
+
+    init(path: GRFPath) {
+        self.path = path
+    }
+}
+
+private extension [String : DirectoryBuilder] {
+    mutating func registerAncestors(of directory: GRFPath, key: String) {
+        var childPath = directory
+        var childKey = key
+
+        while !childPath.string.isEmpty {
+            let parentPath = childPath.parent
+            let parentKey: String
+            if let slashIndex = childKey.lastIndex(of: "\\") {
+                parentKey = String(childKey[..<slashIndex])
+            } else {
+                parentKey = ""
+            }
+
+            if let existing = self[parentKey] {
+                if existing.subdirectoryKeys.insert(childKey).inserted {
+                    existing.subdirectories.append(childPath)
+                }
+                break
+            }
+
+            let parentBuilder = DirectoryBuilder(path: parentPath)
+            parentBuilder.subdirectoryKeys.insert(childKey)
+            parentBuilder.subdirectories.append(childPath)
+            self[parentKey] = parentBuilder
+
+            childPath = parentPath
+            childKey = parentKey
         }
+    }
+}
 
-        defer {
-            stream.close()
+private extension Array {
+    func isSorted(by areInIncreasingOrder: (Element, Element) -> Bool) -> Bool {
+        guard count > 1 else {
+            return true
         }
+        for i in 1..<count {
+            if areInIncreasingOrder(self[i], self[i - 1]) {
+                return false
+            }
+        }
+        return true
+    }
+}
 
-        let data = try entry.data(from: stream, protectedKeys: grf?.table.protectedKeys ?? [:])
-        return data
+private extension String {
+    var uppercaseGRFKey: String {
+        var hasLowercaseASCII = false
+        for byte in utf8 {
+            if byte >= 0xC0 && byte < 0xE0 {
+                return uppercased()
+            }
+            if byte >= 0x61 && byte <= 0x7A {
+                hasLowercaseASCII = true
+            }
+        }
+        guard hasLowercaseASCII else {
+            return self
+        }
+        var bytes = Array(utf8)
+        for i in 0..<bytes.count {
+            let b = bytes[i]
+            if b >= 0x61 && b <= 0x7A {
+                bytes[i] = b &- 32
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }

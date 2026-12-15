@@ -1,5 +1,5 @@
 //
-//  ProtectedGRFTests.swift
+//  GRFEncryptionTests.swift
 //  RagnarokGRFTests
 //
 //  Created by Leon Li on 2026/10/29.
@@ -36,17 +36,22 @@ import Testing
     "boundary-133-1151",
     "boundary-133-1152",
     "boundary-133-1153",
+    "unsupported-body",     // Uses body cipher 0x006 (AES-CFB), which is now supported.
 ])
-func protectedGRF(tag: String) throws {
+func encryptedEntryDecryption(tag: String) throws {
     let vector = try #require(try loadVectors()[tag])
 
-    let keys = try GRF.ProtectedDecoder.decodeArchiveKeys(vector.keys)
-    let output = try GRF.ProtectedDecoder.decode(vector.payload, rawName: vector.name, expectedSize: vector.size, archiveKeys: keys)
+    let keys = try GRFKeyBlock.decode(vector.keys)
+    let output = try GRFEntryDecryptor.decryptPayload(
+        vector.payload,
+        rawName: vector.name,
+        expectedSize: vector.size,
+        keys: keys
+    )
     #expect(output == vector.output)
 }
 
 @Test(arguments: [
-    "unsupported-body",
     "unsupported-compression",
     "missing-key",
     "parameter-flags",
@@ -62,12 +67,17 @@ func protectedGRF(tag: String) throws {
     "footer-zero",
     "footer-id-overflow",
 ])
-func invalidProtectedGRF(tag: String) throws {
+func invalidEncryptedEntry(tag: String) throws {
     let vector = try #require(try loadVectors()[tag])
 
     #expect(throws: GRFError.self) {
-        let keys = try GRF.ProtectedDecoder.decodeArchiveKeys(vector.keys)
-        _ = try GRF.ProtectedDecoder.decode(vector.payload, rawName: vector.name, expectedSize: vector.size, archiveKeys: keys)
+        let keys = try GRFKeyBlock.decode(vector.keys)
+        _ = try GRFEntryDecryptor.decryptPayload(
+            vector.payload,
+            rawName: vector.name,
+            expectedSize: vector.size,
+            keys: keys
+        )
     }
 }
 
@@ -90,7 +100,7 @@ private func loadVectors() throws -> [String : Vector] {
         defer {
             position += 4
         }
-        return Int(Int32(bitPattern: data.littleEndianUInt32(at: position)))
+        return Int(Int32(bitPattern: data.littleEndianUInt32(atOffset: position)))
     }
 
     func readBytes() -> [UInt8] {
