@@ -89,17 +89,6 @@ public final class GRFArchive: Sendable {
         directoryIndex.reserveCapacity(builders.count)
 
         for (key, builder) in builders {
-            if !builder.subdirectories.isSorted(by: { $0.string.utf8.lexicographicallyPrecedes($1.string.utf8) }) {
-                builder.subdirectories.sort { $0.string.utf8.lexicographicallyPrecedes($1.string.utf8) }
-            }
-            if !builder.entryIndices.isSorted(by: {
-                table.entries[$0].path.string.utf8.lexicographicallyPrecedes(table.entries[$1].path.string.utf8)
-            }) {
-                builder.entryIndices.sort {
-                    table.entries[$0].path.string.utf8.lexicographicallyPrecedes(table.entries[$1].path.string.utf8)
-                }
-            }
-
             directoryIndex[key] = DirectoryBucket(
                 path: builder.path,
                 subdirectories: builder.subdirectories,
@@ -210,20 +199,6 @@ private extension [String : DirectoryBuilder] {
             childPath = parentPath
             childKey = parentKey
         }
-    }
-}
-
-private extension Array {
-    func isSorted(by areInIncreasingOrder: (Element, Element) -> Bool) -> Bool {
-        guard count > 1 else {
-            return true
-        }
-        for i in 1..<count {
-            if areInIncreasingOrder(self[i], self[i - 1]) {
-                return false
-            }
-        }
-        return true
     }
 }
 
