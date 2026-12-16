@@ -58,7 +58,7 @@ public final class GRFArchive: Sendable {
             }
 
             let parentSlice: Substring
-            if let slashIndex = entryKey.lastIndex(of: "\\") {
+            if let slashIndex = entryKey.utf8.lastIndex(of: UInt8(ascii: "\\")) {
                 parentSlice = entryKey[..<slashIndex]
             } else {
                 parentSlice = entryKey[entryKey.startIndex..<entryKey.startIndex]
@@ -178,7 +178,7 @@ private extension [String : DirectoryBuilder] {
         while !childPath.string.isEmpty {
             let parentPath = childPath.parent
             let parentKey: String
-            if let slashIndex = childKey.lastIndex(of: "\\") {
+            if let slashIndex = childKey.utf8.lastIndex(of: UInt8(ascii: "\\")) {
                 parentKey = String(childKey[..<slashIndex])
             } else {
                 parentKey = ""
@@ -204,25 +204,37 @@ private extension [String : DirectoryBuilder] {
 
 private extension String {
     var uppercaseGRFKey: String {
-        var hasLowercaseASCII = false
-        for byte in utf8 {
-            if byte >= 0xC0 && byte < 0xE0 {
-                return uppercased()
+        var copy = self
+        return copy.withUTF8 { buffer in
+            guard let src = buffer.baseAddress else {
+                return self
             }
-            if byte >= 0x61 && byte <= 0x7A {
-                hasLowercaseASCII = true
+            let count = buffer.count
+            var hasLowercaseASCII = false
+            var i = 0
+            while i < count {
+                let b = src[i]
+                if b >= 0xC0 && b < 0xE0 {
+                    return self.uppercased()
+                }
+                if b >= 0x61 && b <= 0x7A {
+                    hasLowercaseASCII = true
+                }
+                i &+= 1
+            }
+            guard hasLowercaseASCII else {
+                return self
+            }
+            return String(unsafeUninitializedCapacity: count) { dst in
+                let out = dst.baseAddress!
+                var j = 0
+                while j < count {
+                    let b = src[j]
+                    out[j] = (b >= 0x61 && b <= 0x7A) ? (b &- 32) : b
+                    j &+= 1
+                }
+                return count
             }
         }
-        guard hasLowercaseASCII else {
-            return self
-        }
-        var bytes = Array(utf8)
-        for i in 0..<bytes.count {
-            let b = bytes[i]
-            if b >= 0x61 && b <= 0x7A {
-                bytes[i] = b &- 32
-            }
-        }
-        return String(decoding: bytes, as: UTF8.self)
     }
 }
