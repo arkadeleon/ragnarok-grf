@@ -48,19 +48,11 @@ let archive = try GRFArchive(url: url)
 // let archive = try GRFArchive(data: rawData)
 ```
 
-### Browse directories
+### List entries
 
 ```swift
-// List the top-level "data" directory (O(1) directory index lookup)
-let root = GRFPath(components: ["data"])
-
-let children = archive.childrenOfDirectoryNode(at: root)
-for node in children {
-    if node.isDirectory {
-        print("[DIR]  \(node.path.lastComponent)")
-    } else {
-        print("[FILE] \(node.path.lastComponent)")
-    }
+for entry in archive.entries {
+    print("\(entry.path.string) (\(entry.originalSize) bytes)")
 }
 ```
 
@@ -70,7 +62,7 @@ for node in children {
 let path = GRFPath(string: "data/texture/유저인터페이스/bgi_temp.bmp")
 
 do {
-    let data = try archive.contentsOfEntryNode(at: path)
+    let data = try archive.contentsOfEntry(at: path)
     // use data ...
 } catch {
     print("Failed to read entry: \(error)")

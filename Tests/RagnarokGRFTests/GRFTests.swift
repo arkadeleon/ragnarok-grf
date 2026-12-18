@@ -22,7 +22,7 @@ func grfFixtureExtraction(path: String, expectedVersion: UInt32) throws {
     let archive = try GRFArchive(url: grfURL)
 
     #expect(archive.version == expectedVersion)
-    #expect(archive.entryCount == 9)
+    #expect(archive.entries.count == 9)
 
     let expectedNames = [
         "0_Tex1.bmp",
@@ -39,9 +39,12 @@ func grfFixtureExtraction(path: String, expectedVersion: UInt32) throws {
     let dataURL = resourceURL.appendingPathComponent("data")
     for name in expectedNames {
         let entryPath = GRFPath(components: ["data", name])
-        let entryData = try archive.contentsOfEntryNode(at: entryPath)
+        let entry = try #require(archive.entry(at: entryPath))
+        let entryData = try archive.contents(of: entry)
+        let entryDataFromPath = try archive.contentsOfEntry(at: entryPath)
         let fileData = try Data(contentsOf: dataURL.appendingPathComponent(name))
         #expect(entryData == fileData)
-        #expect(archive.sizeOfEntryNode(at: entryPath) == fileData.count)
+        #expect(entryDataFromPath == fileData)
+        #expect(Int(entry.originalSize) == fileData.count)
     }
 }
