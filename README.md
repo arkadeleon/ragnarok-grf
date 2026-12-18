@@ -56,6 +56,20 @@ for entry in archive.entries {
 }
 ```
 
+### Build a directory tree
+
+```swift
+let rootDirectory = GRFDirectory(entries: archive.entries)
+if let dataDirectory = rootDirectory.subdirectory(named: "data") {
+    for subdirectory in dataDirectory.subdirectories {
+        print("[DIR]  \(subdirectory.path.lastComponent)")
+    }
+    for entry in dataDirectory.entries {
+        print("[FILE] \(entry.path.lastComponent)")
+    }
+}
+```
+
 ### Read a file
 
 ```swift

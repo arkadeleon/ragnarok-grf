@@ -47,4 +47,8 @@ func grfFixtureExtraction(path: String, expectedVersion: UInt32) throws {
         #expect(entryDataFromPath == fileData)
         #expect(Int(entry.originalSize) == fileData.count)
     }
+
+    let rootDirectory = GRFDirectory(entries: archive.entries)
+    let dataDirectory = try #require(rootDirectory.subdirectory(named: "data"))
+    #expect(dataDirectory.entries.count == 9)
 }
