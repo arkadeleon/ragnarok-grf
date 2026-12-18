@@ -12,23 +12,23 @@ public final class GRFArchive: Sendable {
     public let version: UInt32
     public let entries: [GRFEntry]
 
-    private let dataSource: any GRFDataSource
+    private let byteSource: any ByteSource
     private let keys: [UInt16 : [UInt8]]
     private let entryIndicesByPath: [String : Int]
 
     public convenience init(url: URL) throws {
-        let source = try MappedFileDataSource(url: url)
-        try self.init(url: url, dataSource: source)
+        let source = try MappedFileByteSource(url: url)
+        try self.init(url: url, byteSource: source)
     }
 
     public convenience init(data: Data) throws {
-        let source = MemoryDataSource(data: data)
-        try self.init(url: nil, dataSource: source)
+        let source = MemoryByteSource(data: data)
+        try self.init(url: nil, byteSource: source)
     }
 
-    private init(url: URL?, dataSource: any GRFDataSource) throws {
-        let header = try GRFHeader(from: dataSource)
-        let table = try GRFTable(from: dataSource, header: header)
+    private init(url: URL?, byteSource: any ByteSource) throws {
+        let header = try GRFHeader(from: byteSource)
+        let table = try GRFTable(from: byteSource, header: header)
 
         var entries = table.entries
         var entryIndicesByPath: [String : Int] = [:]
@@ -54,7 +54,7 @@ public final class GRFArchive: Sendable {
         self.url = url
         self.version = header.version
         self.entries = entries
-        self.dataSource = dataSource
+        self.byteSource = byteSource
         self.keys = table.keys
         self.entryIndicesByPath = entryIndicesByPath
     }
@@ -67,7 +67,7 @@ public final class GRFArchive: Sendable {
     }
 
     public func contents(of entry: GRFEntry) throws -> Data {
-        try entry.readData(from: dataSource, keys: keys)
+        try entry.readData(from: byteSource, keys: keys)
     }
 
     public func contentsOfEntry(at path: GRFPath) throws -> Data {

@@ -82,7 +82,7 @@ enum GRFEntryDecryptor {
     static func decrypt(
         entry: GRFEntry,
         rawName: [UInt8],
-        from source: any GRFDataSource,
+        from source: any ByteSource,
         keys: [UInt16 : [UInt8]]
     ) throws -> [UInt8] {
         guard entry.compressedSize >= UInt32(headerSize),

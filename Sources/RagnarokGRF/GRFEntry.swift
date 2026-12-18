@@ -30,7 +30,7 @@ public struct GRFEntry: Hashable, Sendable {
     let offset: UInt64
     let rawName: [UInt8]?
 
-    func readData(from source: any GRFDataSource, keys: [UInt16 : [UInt8]]) throws -> Data {
+    func readData(from source: any ByteSource, keys: [UInt16 : [UInt8]]) throws -> Data {
         if flags.contains(.encrypted) {
             guard let rawName else {
                 throw GRFError.invalidEncryptedEntry("Missing raw filename for encrypted entry: \(path.string)")

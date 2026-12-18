@@ -7,12 +7,11 @@
 
 import Foundation
 
-
 struct GRFTable: Sendable {
     let entries: [GRFEntry]
     let keys: [UInt16 : [UInt8]]
 
-    init(from source: any GRFDataSource, header: GRFHeader) throws {
+    init(from source: any ByteSource, header: GRFHeader) throws {
         switch header.version {
         case 0x100, 0x101, 0x102, 0x103:
             self.entries = try source.readV1Table(header: header)
@@ -31,7 +30,7 @@ struct GRFTable: Sendable {
     }
 }
 
-private extension GRFDataSource {
+private extension ByteSource {
     func readV1Table(header: GRFHeader) throws -> [GRFEntry] {
         let tableOffset = header.absoluteTableOffset
         guard tableOffset <= byteCount else {

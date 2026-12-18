@@ -21,7 +21,7 @@ struct GRFHeader: Sendable {
         Self.size + tableOffset
     }
 
-    init(from source: any GRFDataSource) throws {
+    init(from source: any ByteSource) throws {
         guard source.byteCount >= Self.size else {
             let prefix = try source.read(atOffset: 0, count: Int(min(source.byteCount, 16)))
             throw GRFError.invalidHeader(prefix)

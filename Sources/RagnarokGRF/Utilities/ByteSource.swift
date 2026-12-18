@@ -1,5 +1,5 @@
 //
-//  GRFDataSource.swift
+//  ByteSource.swift
 //  RagnarokGRF
 //
 //  Created by Leon Li on 2026/12/15.
@@ -14,12 +14,12 @@ import Glibc
 import Musl
 #endif
 
-protocol GRFDataSource: Sendable {
+protocol ByteSource: Sendable {
     var byteCount: UInt64 { get }
     func read(atOffset offset: UInt64, count: Int) throws -> [UInt8]
 }
 
-final class MappedFileDataSource: GRFDataSource, @unchecked Sendable {
+final class MappedFileByteSource: ByteSource, @unchecked Sendable {
     private let fileDescriptor: Int32
     private let mappedPointer: UnsafeRawPointer?
     private let mappedLength: Int
@@ -125,7 +125,7 @@ final class MappedFileDataSource: GRFDataSource, @unchecked Sendable {
     }
 }
 
-final class MemoryDataSource: GRFDataSource {
+final class MemoryByteSource: ByteSource {
     private let data: Data
 
     var byteCount: UInt64 {
