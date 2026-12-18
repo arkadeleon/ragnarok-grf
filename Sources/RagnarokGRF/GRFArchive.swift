@@ -30,19 +30,30 @@ public final class GRFArchive: Sendable {
         let header = try GRFHeader(from: dataSource)
         let table = try GRFTable(from: dataSource, header: header)
 
+        var entries = table.entries
         var entryIndicesByPath: [String : Int] = [:]
-        entryIndicesByPath.reserveCapacity(table.entries.count)
+        entryIndicesByPath.reserveCapacity(entries.count)
 
-        for (index, entry) in table.entries.enumerated() {
+        var writeIndex = 0
+        for readIndex in entries.indices {
+            let entry = entries[readIndex]
             let entryKey = entry.path.string.uppercaseGRFKey
-            if let oldIndex = entryIndicesByPath.updateValue(index, forKey: entryKey) {
+            if let oldIndex = entryIndicesByPath.updateValue(writeIndex, forKey: entryKey) {
                 entryIndicesByPath[entryKey] = oldIndex
+                continue
             }
+            if writeIndex != readIndex {
+                entries[writeIndex] = entry
+            }
+            writeIndex += 1
+        }
+        if writeIndex < entries.count {
+            entries.removeSubrange(writeIndex...)
         }
 
         self.url = url
         self.version = header.version
-        self.entries = table.entries
+        self.entries = entries
         self.dataSource = dataSource
         self.keys = table.keys
         self.entryIndicesByPath = entryIndicesByPath

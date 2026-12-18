@@ -16,8 +16,11 @@ public struct GRFDirectory: Hashable, Sendable {
         self.entries = entries
     }
 
+    /// Builds a directory tree from flat archive entries.
+    ///
+    /// Pass `GRFArchive.entries`, which are already deduplicated by case-insensitive path.
     public init(entries: [GRFEntry]) {
-        var builder = DirectoryTreeBuilder(capacity: entries.count)
+        var builder = DirectoryTreeBuilder()
         for entry in entries {
             builder.insert(entry)
         }
@@ -49,57 +52,57 @@ private struct DirectoryTreeBuilder {
         }
     }
 
-    private var seenEntryKeys: Set<String> = []
     private var nodesByKey: [String : Node] = [:]
-    private var lastParentKey: String?
+    private var lastParentPath: Substring?
     private var lastParentNode: Node?
 
-    init(capacity: Int) {
-        seenEntryKeys.reserveCapacity(capacity)
+    init() {
         nodesByKey.reserveCapacity(1024)
     }
 
     mutating func insert(_ entry: GRFEntry) {
-        let entryKey = entry.path.string.uppercaseGRFKey
-        guard seenEntryKeys.insert(entryKey).inserted else {
-            return
-        }
-
-        let parentKey: Substring
-        if let slashIndex = entryKey.utf8.lastIndex(of: UInt8(ascii: "\\")) {
-            parentKey = entryKey[..<slashIndex]
+        let entryPath = entry.path.string
+        let parentPath: Substring
+        if let slashIndex = entryPath.utf8.lastIndex(of: UInt8(ascii: "\\")) {
+            parentPath = entryPath[..<slashIndex]
         } else {
-            parentKey = entryKey[entryKey.startIndex..<entryKey.startIndex]
+            parentPath = entryPath[entryPath.startIndex..<entryPath.startIndex]
         }
 
-        if let lastParentKey, let lastParentNode, parentKey == lastParentKey[...] {
+        if let lastParentPath, let lastParentNode, parentPath == lastParentPath {
             lastParentNode.entries.append(entry)
             return
         }
 
-        let key = String(parentKey)
-        let node = node(for: entry.path.parent, key: key)
-        node.entries.append(entry)
-        lastParentKey = key
-        lastParentNode = node
+        let parentKey = String(parentPath).uppercaseGRFKey
+        let parentNode = node(for: parentPath, key: parentKey)
+        parentNode.entries.append(entry)
+        lastParentPath = parentPath
+        lastParentNode = parentNode
     }
 
-    private mutating func node(for path: GRFPath, key: String) -> Node {
+    private mutating func node(for path: Substring, key: String) -> Node {
         if let existing = nodesByKey[key] {
             return existing
         }
 
-        let created = Node(path: path)
+        let created = Node(path: GRFPath(normalized: String(path)))
         nodesByKey[key] = created
 
-        if !path.string.isEmpty {
+        if !path.isEmpty {
+            let parentPath: Substring
             let parentKey: String
+            if let slashIndex = path.utf8.lastIndex(of: UInt8(ascii: "\\")) {
+                parentPath = path[..<slashIndex]
+            } else {
+                parentPath = path[path.startIndex..<path.startIndex]
+            }
             if let slashIndex = key.utf8.lastIndex(of: UInt8(ascii: "\\")) {
                 parentKey = String(key[..<slashIndex])
             } else {
                 parentKey = ""
             }
-            let parentNode = node(for: path.parent, key: parentKey)
+            let parentNode = node(for: parentPath, key: parentKey)
             parentNode.subdirectories.append(created)
         }
 
