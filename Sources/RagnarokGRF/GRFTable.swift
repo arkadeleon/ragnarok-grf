@@ -14,35 +14,28 @@ struct GRFTable: Sendable {
     init(from source: any ByteSource, header: GRFHeader) throws {
         switch header.version {
         case 0x100, 0x101, 0x102, 0x103:
-            self.entries = try source.readV1Table(header: header)
-            self.keys = [:]
+            try self.init(v1From: source, header: header)
         case 0x200, 0x201:
-            let (entries, keys) = try source.readV2Table(header: header)
-            self.entries = entries
-            self.keys = keys
+            try self.init(v2From: source, header: header)
         case 0x300:
-            let (entries, keys) = try source.readV3Table(header: header)
-            self.entries = entries
-            self.keys = keys
+            try self.init(v3From: source, header: header)
         default:
             throw GRFError.invalidVersion(header.version)
         }
     }
-}
 
-private extension ByteSource {
-    func readV1Table(header: GRFHeader) throws -> [GRFEntry] {
+    private init(v1From source: any ByteSource, header: GRFHeader) throws {
         let tableOffset = header.absoluteTableOffset
-        guard tableOffset <= byteCount else {
+        guard tableOffset <= source.byteCount else {
             throw GRFError.dataCorrupted(Data())
         }
 
-        let remaining = byteCount - tableOffset
+        let remaining = source.byteCount - tableOffset
         guard remaining <= UInt64(Int.max) else {
             throw GRFError.dataCorrupted(Data())
         }
 
-        let data = try read(atOffset: tableOffset, count: Int(remaining))
+        let data = try source.read(atOffset: tableOffset, count: Int(remaining))
         var entries: [GRFEntry] = []
         entries.reserveCapacity(Int(header.entryCount))
 
@@ -110,46 +103,46 @@ private extension ByteSource {
             entries.append(entry)
         }
 
-        return entries
+        self.entries = entries
+        self.keys = [:]
     }
 
-    func readV2Table(header: GRFHeader) throws -> ([GRFEntry], [UInt16 : [UInt8]]) {
+    private init(v2From source: any ByteSource, header: GRFHeader) throws {
         let tableOffset = header.absoluteTableOffset
-        let tableHeader = try read(atOffset: tableOffset, count: 8)
+        let tableHeader = try source.read(atOffset: tableOffset, count: 8)
         let tableSizeCompressed = tableHeader.littleEndianUInt32(atOffset: 0)
         let tableSize = tableHeader.littleEndianUInt32(atOffset: 4)
 
-        let compressedData = try read(atOffset: tableOffset + 8, count: Int(tableSizeCompressed))
+        let compressedData = try source.read(atOffset: tableOffset + 8, count: Int(tableSizeCompressed))
         if compressedData.first == 0 {
             throw GRFError.unsupportedCompression(0)
         }
 
         var keys: [UInt16 : [UInt8]] = [:]
         if header.version == 0x201, tableOffset >= GRFHeader.size + 4 {
-            if let sizeBytes = try? read(atOffset: tableOffset - 4, count: 4) {
+            if let sizeBytes = try? source.read(atOffset: tableOffset - 4, count: 4) {
                 let keyBlockSize = UInt64(sizeBytes.littleEndianUInt32(atOffset: 0))
                 if keyBlockSize > 0,
                    keyBlockSize <= UInt64(GRFKeyBlock.maxBlockSize),
                    tableOffset - 4 >= GRFHeader.size + keyBlockSize,
-                   let keyBlockBytes = try? read(atOffset: tableOffset - 4 - keyBlockSize, count: Int(keyBlockSize)) {
+                   let keyBlockBytes = try? source.read(atOffset: tableOffset - 4 - keyBlockSize, count: Int(keyBlockSize)) {
                     keys = (try? GRFKeyBlock.decode(keyBlockBytes)) ?? [:]
                 }
             }
         }
 
         let data = try Zlib.inflate(compressedData, capacity: Int(tableSize)).data
-        let entries = try data.parseCompressedEntries(entryCount: header.entryCount, is64BitOffset: false)
-        return (entries, keys)
+        try self.init(tableData: data, entryCount: header.entryCount, is64BitOffset: false, keys: keys)
     }
 
-    func readV3Table(header: GRFHeader) throws -> ([GRFEntry], [UInt16 : [UInt8]]) {
+    private init(v3From source: any ByteSource, header: GRFHeader) throws {
         let tableOffset = header.absoluteTableOffset
-        let tableHeader = try read(atOffset: tableOffset, count: 12)
+        let tableHeader = try source.read(atOffset: tableOffset, count: 12)
         let keyBlockSize = UInt64(tableHeader.littleEndianUInt32(atOffset: 0))
         let tableSizeCompressed = tableHeader.littleEndianUInt32(atOffset: 4)
         let tableSize = tableHeader.littleEndianUInt32(atOffset: 8)
 
-        let compressedData = try read(atOffset: tableOffset + 12, count: Int(tableSizeCompressed))
+        let compressedData = try source.read(atOffset: tableOffset + 12, count: Int(tableSizeCompressed))
         if compressedData.first == 0 {
             throw GRFError.unsupportedCompression(0)
         }
@@ -158,20 +151,17 @@ private extension ByteSource {
         let keyBlockOffset = tableOffset + 12 + UInt64(tableSizeCompressed)
         if keyBlockSize > 0,
            keyBlockSize <= UInt64(GRFKeyBlock.maxBlockSize),
-           keyBlockOffset <= byteCount,
-           keyBlockSize <= byteCount - keyBlockOffset,
-           let keyBlockBytes = try? read(atOffset: keyBlockOffset, count: Int(keyBlockSize)) {
+           keyBlockOffset <= source.byteCount,
+           keyBlockSize <= source.byteCount - keyBlockOffset,
+           let keyBlockBytes = try? source.read(atOffset: keyBlockOffset, count: Int(keyBlockSize)) {
             keys = (try? GRFKeyBlock.decode(keyBlockBytes)) ?? [:]
         }
 
         let data = try Zlib.inflate(compressedData, capacity: Int(tableSize)).data
-        let entries = try data.parseCompressedEntries(entryCount: header.entryCount, is64BitOffset: true)
-        return (entries, keys)
+        try self.init(tableData: data, entryCount: header.entryCount, is64BitOffset: true, keys: keys)
     }
-}
 
-private extension [UInt8] {
-    func parseCompressedEntries(entryCount: UInt32, is64BitOffset: Bool) throws -> [GRFEntry] {
+    private init(tableData data: [UInt8], entryCount: UInt32, is64BitOffset: Bool, keys: [UInt16 : [UInt8]]) throws {
         var entries: [GRFEntry] = []
         entries.reserveCapacity(Int(entryCount))
 
@@ -179,27 +169,27 @@ private extension [UInt8] {
         var position = 0
 
         for _ in 0..<entryCount {
-            guard position < count, let nullIndex = self[position...].firstIndex(of: 0) else {
-                throw GRFError.dataCorrupted(Data(self))
+            guard position < data.count, let nullIndex = data[position...].firstIndex(of: 0) else {
+                throw GRFError.dataCorrupted(Data(data))
             }
 
-            let nameBytes = self[position..<nullIndex]
+            let nameBytes = data[position..<nullIndex]
             position = nullIndex + 1
 
-            guard position + metadataSize <= count else {
-                throw GRFError.dataCorrupted(Data(self))
+            guard position + metadataSize <= data.count else {
+                throw GRFError.dataCorrupted(Data(data))
             }
 
-            let compressedSize = littleEndianUInt32(atOffset: position)
-            let alignedSize = littleEndianUInt32(atOffset: position + 4)
-            let originalSize = littleEndianUInt32(atOffset: position + 8)
-            let flags = GRFEntryFlags(rawValue: self[position + 12])
+            let compressedSize = data.littleEndianUInt32(atOffset: position)
+            let alignedSize = data.littleEndianUInt32(atOffset: position + 4)
+            let originalSize = data.littleEndianUInt32(atOffset: position + 8)
+            let flags = GRFEntryFlags(rawValue: data[position + 12])
 
             let offset: UInt64
             if is64BitOffset {
-                offset = littleEndianUInt64(atOffset: position + 13)
+                offset = data.littleEndianUInt64(atOffset: position + 13)
             } else {
-                offset = UInt64(littleEndianUInt32(atOffset: position + 13))
+                offset = UInt64(data.littleEndianUInt32(atOffset: position + 13))
             }
             position += metadataSize
 
@@ -222,6 +212,7 @@ private extension [UInt8] {
             entries.append(entry)
         }
 
-        return entries
+        self.entries = entries
+        self.keys = keys
     }
 }
